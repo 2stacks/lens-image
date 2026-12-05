@@ -1,15 +1,13 @@
 # Builds BerriAI/lens at the commit in upstream.env (deploy/runtime/Dockerfile,
 # default target `runtime`) and pushes it to ghcr.io/2stacks/lens.
-# PRs: build + smoke test only (nothing is pushed).
+# PRs (every PR, so `build` can be a required check on main): build + smoke
+# test only (nothing is pushed).
 # main: build, smoke test, push tags <VERSION> and <VERSION>-<sha7>, sign the
 # digest with cosign (keyless, GitHub OIDC).
 name: build
 
 on:
   pull_request:
-    paths:
-      - upstream.env
-      - .github/workflows/build.yml
   push:
     branches: [main]
     paths:
