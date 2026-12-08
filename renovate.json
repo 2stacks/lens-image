@@ -45,6 +45,18 @@
       ],
       "depNameTemplate": "https://github.com/BerriAI/lens",
       "datasourceTemplate": "git-refs"
+    },
+    {
+      "description": "Trivy in .github/workflows/build.yml (Renovate updates TRIVY_SHA256 with the version, from the release's checksums file)",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/build\\.yml$/"
+      ],
+      "matchStrings": [
+        "TRIVY_VERSION: (?<currentValue>v\\d+\\.\\d+\\.\\d+)\\n\\s*TRIVY_SHA256: (?<currentDigest>[0-9a-f]{64})"
+      ],
+      "depNameTemplate": "aquasecurity/trivy",
+      "datasourceTemplate": "github-release-attachments"
     }
   ]
 }

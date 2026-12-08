@@ -1,7 +1,9 @@
 # Builds BerriAI/lens at the commit in upstream.env (deploy/runtime/Dockerfile,
 # default target `runtime`) and pushes it to ghcr.io/2stacks/lens.
 # PRs (every PR, so `build` can be a required check on main): build + smoke
-# test only (nothing is pushed).
+# test only (nothing is pushed), then a Trivy comparison with the image main
+# publishes now (.github/scripts/cve_diff.py), kept as one PR comment: CVEs
+# the new upstream commit fixes or adds.
 # main: build, smoke test, push tags <VERSION> and <VERSION>-<sha7>, sign the
 # digest with cosign (keyless, GitHub OIDC).
 name: build
@@ -24,6 +26,10 @@ concurrency:
 
 env:
   IMAGE: ghcr.io/2stacks/lens
+  # Renovate keeps both lines current (customManagers in renovate.json).
+  TRIVY_VERSION: v0.77.0
+  TRIVY_SHA256: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+  TRIVY_NO_PROGRESS: "true"
 
 jobs:
   build:
@@ -33,10 +39,12 @@ jobs:
       contents: read
       packages: write   # push to GHCR (main only)
       id-token: write   # cosign keyless signing (main only)
+      pull-requests: write   # the Trivy comment (PRs only)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false   # don't leave the job token in .git/config
+          fetch-depth: 2   # a PR's merge commit: HEAD^1 is the base branch tip
 
       - name: Read the upstream commit and its VERSION
         id: v
@@ -92,6 +100,52 @@ jobs:
           echo "$out"
           echo "$out" | grep -q "${{ steps.v.outputs.version }}"
           docker run --rm --entrypoint /usr/local/bin/node "$ref" --version
+
+      # The image main publishes now: built from the base branch's commit,
+      # tagged <VERSION>-<sha7> by its push.
+      - name: Old image (the one main publishes)
+        id: old
+        if: github.event_name == 'pull_request'
+        run: |
+          commit=$(git show HEAD^1:upstream.env | sed -nE 's/^LENS_COMMIT=([0-9a-f]{40})$/\1/p')
+          version=$(curl -fsSL "https://raw.githubusercontent.com/BerriAI/lens/$commit/VERSION" | tr -d '[:space:]')
+          echo "ref=${IMAGE}:${version}-${commit:0:7}" >> "$GITHUB_OUTPUT"
+
+      - name: Install Trivy (pinned version and sha256)
+        if: github.event_name == 'pull_request'
+        run: |
+          v="${TRIVY_VERSION#v}"
+          curl -sSfL -o "$RUNNER_TEMP/trivy.tgz" \
+            "https://github.com/aquasecurity/trivy/releases/download/${TRIVY_VERSION}/trivy_${v}_Linux-64bit.tar.gz"
+          echo "${TRIVY_SHA256}  $RUNNER_TEMP/trivy.tgz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/trivy-bin"
+          tar -xzf "$RUNNER_TEMP/trivy.tgz" -C "$RUNNER_TEMP/trivy-bin" trivy
+          echo "$RUNNER_TEMP/trivy-bin" >> "$GITHUB_PATH"
+
+      - name: Trivy, old image against new
+        if: github.event_name == 'pull_request'
+        run: |
+          trivy image --download-db-only
+          python3 .github/scripts/cve_diff.py "${{ steps.old.outputs.ref }}" \
+            "${IMAGE}:${{ steps.v.outputs.version }}-${{ steps.v.outputs.short }}" "$RUNNER_TEMP/cve"
+          cat "$RUNNER_TEMP/cve/report.md" >> "$GITHUB_STEP_SUMMARY"
+
+      # Update this workflow's earlier comment, or add one. A PR from a fork
+      # gets a read-only token: its report stays in the job summary.
+      - name: Post or update the Trivy comment
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          body="$RUNNER_TEMP/cve/comment.md"
+          id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- image-cve-diff -->"))) | .id' | head -n1)
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@"$body" --jq .html_url
+          else
+            gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -F body=@"$body" --jq .html_url
+          fi
 
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         if: github.event_name != 'pull_request'
