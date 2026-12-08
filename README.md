@@ -23,7 +23,10 @@ This repo contains no Lens source. `upstream.env` names the commit;
 ## Build
 
 Pull requests build and smoke-test only (`litellm-lens --version` must report
-the `VERSION`, `node --version`). Pushes to `main` also push both tags and
+the `VERSION`, `node --version`), then scan the new image with Trivy and
+compare it with the image `main` publishes now: one PR comment lists the
+CRITICAL and HIGH CVEs the new upstream commit fixes or adds
+(`.github/scripts/cve_diff.py`; the full list is in the job summary). Pushes to `main` also push both tags and
 sign the digest with cosign (keyless). amd64 only. The Rust build uses the
 default baseline x86-64 target, so the binaries run on CPUs without AVX2.
 
